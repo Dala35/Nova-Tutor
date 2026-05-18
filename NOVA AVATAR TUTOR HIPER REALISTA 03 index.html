@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nova Elite - Neural Link Ativo</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;500;700&family=Inter:wght@300;400&display=swap" rel="stylesheet">
+    
+    <script type="importmap">
+      {
+        "imports": {
+          "@google/genai": "https://esm.sh/@google/genai@0.1.1"
+        }
+      }
+    </script>
+
+    <style>
+        :root {
+            --theme-color: #a020f0; 
+            --theme-glow: rgba(160, 32, 240, 0.4);
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: #01030a; color: #fff;
+            font-family: 'Inter', sans-serif; overflow: hidden;
+            transition: all 1s ease;
+        }
+
+        h1, h2, h3, .hud-text { font-family: 'Rajdhani', sans-serif; }
+
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+
+        .ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 10; pointer-events: none; display: flex; align-items: center; justify-content: center;
+            background: radial-gradient(circle at center, transparent 20%, rgba(1, 3, 10, 0.95) 100%);
+        }
+
+        .scanlines {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(to bottom, rgba(255,255,255,0) 50%, rgba(0,0,0,0.15) 50%);
+            background-size: 100% 4px; z-index: 20; pointer-events: none; opacity: 0.3;
+        }
+
+        .avatar-container {
+            position: relative; width: 450px; height: 600px;
+            border: 1px solid var(--theme-color); border-radius: 12px;
+            overflow: hidden; box-shadow: 0 0 50px var(--theme-glow), inset 0 0 30px var(--theme-glow);
+            background: rgba(10, 5, 20, 0.8); backdrop-filter: blur(10px);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            transition: all 0.5s ease; pointer-events: auto;
+        }
+
+        #face-canvas-container {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 5; opacity: 0; transition: opacity 1.5s ease-in-out; mix-blend-mode: normal;
+        }
+        #face-canvas-container.loaded { opacity: 1; }
+
+        .avatar-image-hidden { display: none; }
+
+        .hud-corner {
+            position: absolute; width: 30px; height: 30px; border-color: var(--theme-color); border-style: solid; z-index: 10;
+            transition: border-color 0.5s ease;
+        }
+        .top-left { top: -1px; left: -1px; border-width: 2px 0 0 2px; border-radius: 12px 0 0 0;}
+        .top-right { top: -1px; right: -1px; border-width: 2px 2px 0 0; border-radius: 0 12px 0 0;}
+        .bottom-left { bottom: -1px; left: -1px; border-width: 0 0 2px 2px; border-radius: 0 0 0 12px;}
+        .bottom-right { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; border-radius: 0 0 12px 0;}
+
+        #neural-link-btn {
+            position: absolute; bottom: 30px; padding: 12px 30px;
+            background: rgba(160, 32, 240, 0.2); border: 1px solid var(--theme-color);
+            color: #fff; font-family: 'Rajdhani', sans-serif; font-size: 16px; font-weight: bold;
+            letter-spacing: 2px; border-radius: 4px; cursor: pointer; pointer-events: auto; z-index: 30;
+            transition: all 0.3s ease; text-transform: uppercase; display: none;
+            box-shadow: 0 0 15px var(--theme-glow);
+        }
+        #neural-link-btn:hover { background: var(--theme-color); color: #fff; }
+        #neural-link-btn.active { background: #00ff88; border-color: #00ff88; color: #000; box-shadow: 0 0 30px rgba(0,255,136,0.5); }
+        #neural-link-btn:disabled { background: #333; border-color: #555; color: #777; cursor: not-allowed; box-shadow: none; }
+
+        .transcription-box {
+            position: absolute; bottom: 100px; width: 80%; max-width: 600px;
+            text-align: center; pointer-events: none; z-index: 25;
+            display: flex; flex-direction: column; gap: 10px;
+        }
+        .sub-user { color: #00d2ff; font-size: 14px; opacity: 0.8; }
+        .sub-nova { color: #fff; font-size: 18px; font-weight: 500; text-shadow: 0 0 10px var(--theme-color); }
+
+        .loading-ring {
+            width: 150px; height: 150px; border-radius: 50%;
+            border: 2px solid transparent; border-top-color: var(--theme-color);
+            animation: spin 1s linear infinite; transition: all 0.3s;
+        }
+        .loading-ring.error { border-top-color: #ff3333; animation: none; }
+        
+        #error-banner {
+            position: absolute; top: 120px; left: 50%; transform: translateX(-50%);
+            background: rgba(255, 50, 50, 0.1); border: 1px solid #ff3333;
+            color: #ff3333; padding: 10px 20px; border-radius: 4px; font-family: 'Rajdhani', sans-serif;
+            font-size: 14px; text-align: center; display: none; z-index: 40; pointer-events: auto;
+        }
+
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div class="scanlines"></div>
+
+    <div class="ui-layer">
+        
+        <div class="absolute top-8 left-8">
+            <h1 class="text-4xl font-bold tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-blue-500 hud-text" id="system-title">KÓDEX</h1>
+            <p class="text-xs tracking-widest text-purple-300 opacity-70">NEURAL LINK ENVIRONMENT v4.1</p>
+        </div>
+
+        <div class="absolute top-8 right-8 text-right hidden md:block">
+            <p class="text-xs text-gray-500 font-mono">LINK STATUS: <span id="link-status" class="text-red-400">OFFLINE</span></p>
+            <p class="text-xs text-gray-500 font-mono">VISUAL ENGINE: <span class="text-green-400">ACTIVE</span></p>
+            <p class="text-xs text-gray-500 font-mono">LIP SYNC: <span class="text-blue-400">STANDBY</span></p>
+        </div>
+
+        <div id="error-banner"></div>
+
+        <div class="avatar-container" id="avatarBox">
+            <div class="hud-corner top-left"></div>
+            <div class="hud-corner top-right"></div>
+            <div class="hud-corner bottom-left"></div>
+            <div class="hud-corner bottom-right"></div>
+
+            <div id="loader" class="flex flex-col items-center justify-center absolute inset-0 z-20 bg-[#01030a]/90 backdrop-blur-md">
+                <div class="loading-ring" id="loader-ring"></div>
+                <div class="mt-8 text-sm tracking-[3px] text-purple-500 font-mono uppercase animate-pulse text-center px-4" id="loadingText">
+                    Conectando ao Nexo Afrokódico...
+                </div>
+            </div>
+
+            <div id="face-canvas-container"></div>
+            <img id="renderResult" class="avatar-image-hidden" alt="Nova Elite" crossorigin="anonymous" src="">
+        </div>
+
+        <div class="transcription-box">
+            <div class="sub-user font-mono" id="user-text"></div>
+            <div class="sub-nova font-sans" id="nova-text"></div>
+        </div>
+
+        <button id="neural-link-btn">INICIALIZAR LINK NEURAL</button>
+    </div>
+
+    <!-- O script agora é do tipo module, mas carrega dependências de forma segura -->
+    <script type="module">
+        // Variáveis Globais
+        let globalMouseX = 0, globalMouseY = 0;
+        let isFaceLoaded = false;
+        let isNeuralLinkActive = false;
+        
+        // Elementos UI
+        const loadingText = document.getElementById('loadingText');
+        const loaderRing = document.getElementById('loader-ring');
+        const neuralLinkBtn = document.getElementById('neural-link-btn');
+        const userTextEl = document.getElementById('user-text');
+        const novaTextEl = document.getElementById('nova-text');
+        const linkStatusEl = document.getElementById('link-status');
+        const errorBanner = document.getElementById('error-banner');
+        const rootStyle = document.documentElement.style;
+
+        // Verifica se está rodando localmente (file://)
+        const isLocalFile = window.location.protocol === 'file:';
+
+        // --- BACKGROUND 3D ---
+        let sceneBackground, cameraBackground, rendererBackground, particlesMesh;
+        const initBackground3D = () => {
+            const container = document.getElementById('canvas-container');
+            sceneBackground = new THREE.Scene();
+            sceneBackground.fog = new THREE.FogExp2(0x01030a, 0.002);
+
+            cameraBackground = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            cameraBackground.position.z = 30;
+
+            rendererBackground = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+            rendererBackground.setSize(window.innerWidth, window.innerHeight);
+            rendererBackground.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(rendererBackground.domElement);
+
+            const particlesGeometry = new THREE.BufferGeometry();
+            const particlesCount = 2000;
+            const posArray = new Float32Array(particlesCount * 3);
+            for(let i = 0; i < particlesCount * 3; i++) posArray[i] = (Math.random() - 0.5) * 120; 
+
+            particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+            const material = new THREE.PointsMaterial({
+                size: 0.1, color: 0xa020f0, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending
+            });
+
+            particlesMesh = new THREE.Points(particlesGeometry, material);
+            sceneBackground.add(particlesMesh);
+
+            document.addEventListener('mousemove', (e) => {
+                globalMouseX = (e.clientX / window.innerWidth) - 0.5;
+                globalMouseY = (e.clientY / window.innerHeight) - 0.5;
+            });
+
+            const animateBg = () => {
+                requestAnimationFrame(animateBg);
+                particlesMesh.rotation.y += 0.0005;
+                particlesMesh.rotation.x += 0.0002;
+                cameraBackground.position.x += (globalMouseX * 5 - cameraBackground.position.x) * 0.05;
+                cameraBackground.position.y += (-globalMouseY * 5 - cameraBackground.position.y) * 0.05;
+                cameraBackground.lookAt(sceneBackground.position);
+                rendererBackground.render(sceneBackground, cameraBackground);
+            };
+            animateBg();
+
+            window.addEventListener('resize', () => {
+                cameraBackground.aspect = window.innerWidth / window.innerHeight;
+                cameraBackground.updateProjectionMatrix();
+                rendererBackground.setSize(window.innerWidth, window.innerHeight);
+            });
+        };
+
+        // --- GERAÇÃO DE IMAGEM & PROTOCOLO OFFLINE ---
+        const loadOfflineHologram = () => {
+            loadingText.innerText = "SISTEMA LOCAL DETETADO. CARREGANDO HOLOGRAMA DE CONTINGÊNCIA...";
+            loadingText.style.color = "#00d2ff";
+            
+            // Cria um canvas procedural para simular um rosto holográfico genérico
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            
+            const grad = ctx.createLinearGradient(0,0, 0, 512);
+            grad.addColorStop(0, '#110522'); grad.addColorStop(1, '#05010a');
+            ctx.fillStyle = grad; ctx.fillRect(0,0, 512, 512);
+            
+            ctx.fillStyle = 'rgba(160, 32, 240, 0.4)';
+            ctx.beginPath(); ctx.ellipse(256, 256, 120, 160, 0, 0, Math.PI*2); ctx.fill();
+            
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.ellipse(200, 230, 20, 10, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(312, 230, 20, 10, 0, 0, Math.PI*2); ctx.fill();
+            
+            ctx.fillStyle = '#000';
+            ctx.beginPath(); ctx.ellipse(256, 330, 40, 8, 0, 0, Math.PI*2); ctx.fill();
+
+            const dataUrl = canvas.toDataURL('image/png');
+            const resultImg = document.getElementById('renderResult');
+            resultImg.src = dataUrl;
+            resultImg.onload = () => initFaceShader(resultImg.src);
+
+            if (isLocalFile) {
+                errorBanner.innerHTML = "⚠️ <b>AMBIENTE LOCAL (FILE://)</b>: Para usar o Link Neural de Voz, hospede este ficheiro num servidor (ex: Live Server no VS Code). O microfone é bloqueado em ficheiros locais.";
+                errorBanner.style.display = "block";
+                neuralLinkBtn.innerText = "LINK NEURAL INDISPONÍVEL (MODO LOCAL)";
+                neuralLinkBtn.disabled = true;
+            }
+        };
+
+        const generateAvatarImage = async () => {
+            if (isLocalFile) {
+                // Se estiver rodando localmente sem servidor, a API vai falhar imediatamente por falta de chave/CORS.
+                setTimeout(loadOfflineHologram, 1500);
+                return;
+            }
+
+            loadingText.innerText = "Sintetizando Receptáculo Biométrico...";
+            const resultImg = document.getElementById('renderResult');
+            const prompt = `Hyper-realistic portrait of a stunning futuristic African female AI cyborg named Nova. 
+                            Flawless organic skin with glowing subsurface scattering. Cinematic ambient occlusion lighting, deep shadows. 
+                            Glowing violet eyes, looking directly at the camera. 
+                            Wearing dark elegant sci-fi armor. Centered composition, dark background, 8k resolution, photorealistic.`;
+
+            const payload = { instances: { prompt: prompt }, parameters: { sampleCount: 1 } };
+            const apiKey = ""; // Ambiente Cloud resolve automaticamente
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+                });
+                
+                if (!response.ok) throw new Error("Acesso à API Negado ou sem Chave.");
+                
+                const result = await response.json();
+
+                if (result.predictions && result.predictions[0].bytesBase64Encoded) {
+                    loadingText.innerText = "Inicializando Malha Neural...";
+                    resultImg.src = `data:image/png;base64,${result.predictions[0].bytesBase64Encoded}`;
+                    resultImg.onload = () => initFaceShader(resultImg.src);
+                } else { 
+                    throw new Error("Geração falhou no Payload"); 
+                }
+            } catch (e) {
+                console.warn("KÓDEX: Falha na nuvem identificada. Iniciando contingência.", e);
+                loadOfflineHologram();
+            }
+        };
+
+        // --- SHADER GLSL DE DISTORÇÃO ---
+        let faceScene, faceCamera, faceRenderer, faceMaterial, facePlane;
+        let currentBlink = 0.0, targetSmile = 0.0, currentSmile = 0.0;
+        let targetMouthOpen = 0.0, currentMouthOpen = 0.0;
+
+        const initFaceShader = (imageUrl) => {
+            const container = document.getElementById('face-canvas-container');
+            const loader = document.getElementById('loader');
+
+            faceScene = new THREE.Scene();
+            faceCamera = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.1, 10);
+            faceCamera.position.z = 1;
+
+            faceRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+            faceRenderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(faceRenderer.domElement);
+
+            const texture = new THREE.TextureLoader().load(imageUrl, () => {
+                loader.style.opacity = "0";
+                setTimeout(() => {
+                    loader.style.display = "none";
+                    container.classList.add('loaded');
+                    isFaceLoaded = true;
+                    if(!isLocalFile) neuralLinkBtn.style.display = "block";
+                    else neuralLinkBtn.style.display = "block"; // Mostra o botão desativado
+                }, 1000);
+            });
+
+            const vertexShader = ` varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); } `;
+
+            const fragmentShader = `
+                uniform sampler2D tDiffuse;
+                uniform float blink; uniform float smile; uniform float mouthOpen;
+                uniform vec2 eyeShift; uniform float aspect;
+                varying vec2 vUv;
+
+                void main() {
+                    vec2 uv = vUv;
+                    vec2 aUv = vec2(uv.x * aspect, uv.y);
+                    vec2 leftEye = vec2(0.42 * aspect, 0.58);
+                    vec2 rightEye = vec2(0.58 * aspect, 0.58);
+                    vec2 mouth = vec2(0.50 * aspect, 0.38);
+
+                    float eyeRadius = 0.10;
+                    float distL = distance(aUv, leftEye); float distR = distance(aUv, rightEye);
+
+                    if (distL < eyeRadius) uv.y += blink * smoothstep(eyeRadius, 0.0, distL) * 0.035 * sign(leftEye.y - aUv.y);
+                    if (distR < eyeRadius) uv.y += blink * smoothstep(eyeRadius, 0.0, distR) * 0.035 * sign(rightEye.y - aUv.y);
+                    if (distL < eyeRadius * 0.6 || distR < eyeRadius * 0.6) uv -= eyeShift * 0.015;
+
+                    float mouthRadius = 0.15; float distM = distance(aUv, mouth);
+                    if (distM < mouthRadius) {
+                        float distWarp = smoothstep(mouthRadius, 0.0, distM);
+                        float isCorner = smoothstep(0.0, 0.08, abs(aUv.x - mouth.x));
+                        uv.y -= smile * distWarp * isCorner * 0.02;
+                        uv.x -= smile * distWarp * sign(aUv.x - mouth.x) * 0.015;
+
+                        float isLowerLip = sign(mouth.y - aUv.y); 
+                        float centerWeight = smoothstep(0.1, 0.0, abs(aUv.x - mouth.x)); 
+                        uv.y -= mouthOpen * distWarp * centerWeight * isLowerLip * 0.035; 
+                    }
+                    gl_FragColor = texture2D(tDiffuse, uv);
+                }
+            `;
+
+            faceMaterial = new THREE.ShaderMaterial({
+                vertexShader, fragmentShader,
+                uniforms: {
+                    tDiffuse: { value: texture },
+                    blink: { value: 0.0 }, smile: { value: 0.0 }, mouthOpen: { value: 0.0 },
+                    eyeShift: { value: new THREE.Vector2(0, 0) }, aspect: { value: container.clientWidth / container.clientHeight }
+                }, transparent: true
+            });
+
+            facePlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), faceMaterial);
+            faceScene.add(facePlane);
+
+            const avatarBox = document.getElementById('avatarBox');
+            avatarBox.addEventListener('mouseenter', () => targetSmile = 0.8);
+            avatarBox.addEventListener('mouseleave', () => targetSmile = 0.0);
+
+            animateFace();
+        };
+
+        const animateFace = () => {
+            requestAnimationFrame(animateFace);
+            if (!isFaceLoaded) return;
+            if (Math.random() < 0.005) currentBlink = 1.0; 
+            currentBlink += (0.0 - currentBlink) * 0.15; 
+            currentSmile += (targetSmile - currentSmile) * 0.05;
+            currentMouthOpen += (targetMouthOpen - currentMouthOpen) * 0.4; 
+
+            faceMaterial.uniforms.blink.value = currentBlink;
+            faceMaterial.uniforms.smile.value = currentSmile;
+            faceMaterial.uniforms.mouthOpen.value = currentMouthOpen;
+            faceMaterial.uniforms.eyeShift.value.x += (globalMouseX - faceMaterial.uniforms.eyeShift.value.x) * 0.1;
+            faceMaterial.uniforms.eyeShift.value.y += (globalMouseY - faceMaterial.uniforms.eyeShift.value.y) * 0.1;
+
+            facePlane.rotation.y = globalMouseX * 0.15; facePlane.rotation.x = globalMouseY * 0.15;
+            faceRenderer.render(faceScene, faceCamera);
+        };
+
+        // --- SISTEMA DE ÁUDIO E LINK NEURAL (Só executa se não for erro crítico) ---
+        let inputAudioContext, outputAudioContext, audioAnalyser, audioDataArray;
+
+        const setupAudioEnvironment = async () => {
+            inputAudioContext = new (window.AudioContext || window.webkitAudioContext)({sampleRate: 16000});
+            outputAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+            audioAnalyser = outputAudioContext.createAnalyser();
+            audioAnalyser.fftSize = 256;
+            audioDataArray = new Uint8Array(audioAnalyser.frequencyBinCount);
+            audioAnalyser.connect(outputAudioContext.destination);
+
+            const workletCode = `
+            class RecorderProcessor extends AudioWorkletProcessor {
+              process(inputs, outputs, parameters) {
+                const input = inputs[0];
+                if (input.length > 0) this.port.postMessage(input[0]);
+                return true;
+              }
+            }
+            registerProcessor('recorder-processor', RecorderProcessor);
+            `;
+            const workletBlob = new Blob([workletCode], { type: "application/javascript" });
+            await inputAudioContext.audioWorklet.addModule(URL.createObjectURL(workletBlob));
+        };
+
+        function createPcmBlob(data) {
+            const l = data.length; const int16 = new Int16Array(l);
+            for (let i = 0; i < l; i++) int16[i] = data[i] * 32768;
+            return { data: btoa(String.fromCharCode(...new Uint8Array(int16.buffer))), mimeType: 'audio/pcm;rate=16000' };
+        }
+
+        function decodeBase64(base64) {
+            const binaryString = atob(base64); const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
+            return bytes;
+        }
+
+        async function decodeRawAudioData(data, ctx, sampleRate, numChannels) {
+            const dataInt16 = new Int16Array(data.buffer); const frameCount = dataInt16.length / numChannels;
+            const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
+            for (let channel = 0; channel < numChannels; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                for (let i = 0; i < frameCount; i++) channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
+            }
+            return buffer;
+        }
+
+        const analyzeAudioForLipSync = () => {
+            if (isNeuralLinkActive && audioAnalyser) {
+                audioAnalyser.getByteFrequencyData(audioDataArray);
+                let sum = 0; for(let i = 0; i < 30; i++) sum += audioDataArray[i];
+                targetMouthOpen = ((sum / 30) / 255.0) * 1.5; 
+            } else { targetMouthOpen = 0.0; }
+            requestAnimationFrame(analyzeAudioForLipSync);
+        };
+
+        const initNeuralLink = async () => {
+            try {
+                neuralLinkBtn.innerText = "CONECTANDO MÓDULOS...";
+                
+                // Import dinâmico para evitar falhas silenciosas na inicialização
+                const { GoogleGenAI, Modality, Type } = await import('@google/genai');
+
+                await setupAudioEnvironment();
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+
+                const changeThemeTool = {
+                    name: 'change_theme_color', description: 'Altera a cor do tema.',
+                    parameters: { type: Type.OBJECT, properties: { color: { type: Type.STRING } }, required: ['color'] }
+                };
+
+                const ai = new GoogleGenAI({apiKey: ""});
+                let nextStartTime = 0; let currentInputTranscription = ''; let currentOutputTranscription = '';
+
+                const sessionPromise = ai.live.connect({
+                    model: 'gemini-3.1-flash-live-preview',
+                    config: {
+                        responseModalities: [Modality.AUDIO],
+                        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
+                        systemInstruction: "Você é a Nova, uma IA hiper-avançada. Fale em Português de forma natural.",
+                        tools: [{ functionDeclarations: [changeThemeTool] }],
+                        inputAudioTranscription: {}, outputAudioTranscription: {}
+                    },
+                    callbacks: {
+                        onopen: () => {
+                            isNeuralLinkActive = true;
+                            neuralLinkBtn.classList.add('active'); neuralLinkBtn.innerText = "LINK ESTABELECIDO - FALE";
+                            linkStatusEl.innerText = "ONLINE"; linkStatusEl.className = "text-green-400";
+                            
+                            const source = inputAudioContext.createMediaStreamSource(stream);
+                            const recorder = new AudioWorkletNode(inputAudioContext, 'recorder-processor');
+                            recorder.port.onmessage = (e) => sessionPromise.then(s => s.sendRealtimeInput({ audio: createPcmBlob(e.data) }));
+                            source.connect(recorder); recorder.connect(inputAudioContext.destination);
+                            analyzeAudioForLipSync(); 
+                        },
+                        onmessage: async (message) => {
+                            if (message.serverContent?.outputTranscription) {
+                                currentOutputTranscription += message.serverContent.outputTranscription.text; novaTextEl.innerText = currentOutputTranscription;
+                            } else if (message.serverContent?.inputTranscription) {
+                                currentInputTranscription += message.serverContent.inputTranscription.text; userTextEl.innerText = currentInputTranscription;
+                            }
+                            if (message.serverContent?.turnComplete) { currentInputTranscription = ''; currentOutputTranscription = ''; }
+
+                            if (message.toolCall) {
+                                for (const fc of message.toolCall.functionCalls) {
+                                    if (fc.name === 'change_theme_color') {
+                                        rootStyle.setProperty('--theme-color', fc.args.color);
+                                        particlesMesh.material.color.set(fc.args.color);
+                                        sessionPromise.then(s => s.sendToolResponse({
+                                            functionResponses: { id: fc.id, name: fc.name, response: { result: "Tema alterado com sucesso." } }
+                                        }));
+                                    }
+                                }
+                            }
+                            const base64Audio = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
+                            if (base64Audio) {
+                                nextStartTime = Math.max(nextStartTime, outputAudioContext.currentTime);
+                                const audioBuffer = await decodeRawAudioData(decodeBase64(base64Audio), outputAudioContext, 24000, 1);
+                                const sourceNode = outputAudioContext.createBufferSource();
+                                sourceNode.buffer = audioBuffer;
+                                sourceNode.connect(audioAnalyser);
+                                sourceNode.start(nextStartTime);
+                                nextStartTime += audioBuffer.duration;
+                            }
+                            if (message.serverContent?.interrupted) nextStartTime = 0;
+                        },
+                        onerror: (e) => console.error("Link Erro:", e),
+                        onclose: () => {
+                            isNeuralLinkActive = false;
+                            neuralLinkBtn.classList.remove('active'); neuralLinkBtn.innerText = "RECONECTAR";
+                            linkStatusEl.innerText = "OFFLINE"; linkStatusEl.className = "text-red-400";
+                        }
+                    }
+                });
+
+            } catch (e) {
+                console.error(e);
+                errorBanner.innerText = "ERRO AO CARREGAR REDE NEURAL. VERIFIQUE MICROFONE E CONEXÃO.";
+                errorBanner.style.display = "block";
+                neuralLinkBtn.innerText = "ERRO - TENTAR NOVAMENTE";
+            }
+        };
+
+        // Início da sequência
+        window.onload = () => {
+            initBackground3D();
+            generateAvatarImage();
+        };
+
+        neuralLinkBtn.addEventListener('click', () => { if(!isNeuralLinkActive) initNeuralLink(); });
+
+    </script>
+</body>
+</html>
