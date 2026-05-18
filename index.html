@@ -8,13 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;500;700&family=Inter:wght@300;400&display=swap" rel="stylesheet">
     
-    <script type="importmap">
-      {
-        "imports": {
-          "@google/genai": "https://esm.sh/@google/genai@0.1.1"
-        }
-      }
-    </script>
+    <!-- Removido o importmap problemático. Utilizaremos APIs Web Nativas e chamadas REST puras. -->
 
     <style>
         :root {
@@ -81,6 +75,7 @@
         }
         #neural-link-btn:hover { background: var(--theme-color); color: #fff; }
         #neural-link-btn.active { background: #00ff88; border-color: #00ff88; color: #000; box-shadow: 0 0 30px rgba(0,255,136,0.5); }
+        #neural-link-btn.processing { background: #ffaa00; border-color: #ffaa00; color: #000; box-shadow: 0 0 30px rgba(255,170,0,0.5); animation: pulse 1.5s infinite; }
         #neural-link-btn:disabled { background: #333; border-color: #555; color: #777; cursor: not-allowed; box-shadow: none; }
 
         .transcription-box {
@@ -102,10 +97,11 @@
             position: absolute; top: 120px; left: 50%; transform: translateX(-50%);
             background: rgba(255, 50, 50, 0.1); border: 1px solid #ff3333;
             color: #ff3333; padding: 10px 20px; border-radius: 4px; font-family: 'Rajdhani', sans-serif;
-            font-size: 14px; text-align: center; display: none; z-index: 40; pointer-events: auto;
+            font-size: 14px; text-align: center; display: none; z-index: 40; pointer-events: auto; max-width: 80%;
         }
 
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
     </style>
 </head>
 <body>
@@ -117,7 +113,7 @@
         
         <div class="absolute top-8 left-8">
             <h1 class="text-4xl font-bold tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-blue-500 hud-text" id="system-title">KÓDEX</h1>
-            <p class="text-xs tracking-widest text-purple-300 opacity-70">NEURAL LINK ENVIRONMENT v4.1</p>
+            <p class="text-xs tracking-widest text-purple-300 opacity-70">NEURAL LINK ENVIRONMENT v4.2</p>
         </div>
 
         <div class="absolute top-8 right-8 text-right hidden md:block">
@@ -150,17 +146,19 @@
             <div class="sub-nova font-sans" id="nova-text"></div>
         </div>
 
-        <button id="neural-link-btn">INICIALIZAR LINK NEURAL</button>
+        <button id="neural-link-btn">ATIVAR ESCUTA NEURAL</button>
     </div>
 
-    <!-- O script agora é do tipo module, mas carrega dependências de forma segura -->
-    <script type="module">
-        // Variáveis Globais
+    <script>
+        // --- VARIÁVEIS DO KÓDEX E API ---
+        const apiKey = ""; // A chave é injetada automaticamente no ambiente Cloud/Canvas
+        
+        // --- ESTADOS GLOBAIS ---
         let globalMouseX = 0, globalMouseY = 0;
         let isFaceLoaded = false;
-        let isNeuralLinkActive = false;
+        let isListening = false;
         
-        // Elementos UI
+        // --- ELEMENTOS UI ---
         const loadingText = document.getElementById('loadingText');
         const loaderRing = document.getElementById('loader-ring');
         const neuralLinkBtn = document.getElementById('neural-link-btn');
@@ -170,10 +168,7 @@
         const errorBanner = document.getElementById('error-banner');
         const rootStyle = document.documentElement.style;
 
-        // Verifica se está rodando localmente (file://)
-        const isLocalFile = window.location.protocol === 'file:';
-
-        // --- BACKGROUND 3D ---
+        // --- BACKGROUND 3D (Mantido intacto) ---
         let sceneBackground, cameraBackground, rendererBackground, particlesMesh;
         const initBackground3D = () => {
             const container = document.getElementById('canvas-container');
@@ -229,7 +224,6 @@
             loadingText.innerText = "SISTEMA LOCAL DETETADO. CARREGANDO HOLOGRAMA DE CONTINGÊNCIA...";
             loadingText.style.color = "#00d2ff";
             
-            // Cria um canvas procedural para simular um rosto holográfico genérico
             const canvas = document.createElement('canvas');
             canvas.width = 512; canvas.height = 512;
             const ctx = canvas.getContext('2d');
@@ -252,22 +246,9 @@
             const resultImg = document.getElementById('renderResult');
             resultImg.src = dataUrl;
             resultImg.onload = () => initFaceShader(resultImg.src);
-
-            if (isLocalFile) {
-                errorBanner.innerHTML = "⚠️ <b>AMBIENTE LOCAL (FILE://)</b>: Para usar o Link Neural de Voz, hospede este ficheiro num servidor (ex: Live Server no VS Code). O microfone é bloqueado em ficheiros locais.";
-                errorBanner.style.display = "block";
-                neuralLinkBtn.innerText = "LINK NEURAL INDISPONÍVEL (MODO LOCAL)";
-                neuralLinkBtn.disabled = true;
-            }
         };
 
         const generateAvatarImage = async () => {
-            if (isLocalFile) {
-                // Se estiver rodando localmente sem servidor, a API vai falhar imediatamente por falta de chave/CORS.
-                setTimeout(loadOfflineHologram, 1500);
-                return;
-            }
-
             loadingText.innerText = "Sintetizando Receptáculo Biométrico...";
             const resultImg = document.getElementById('renderResult');
             const prompt = `Hyper-realistic portrait of a stunning futuristic African female AI cyborg named Nova. 
@@ -276,7 +257,6 @@
                             Wearing dark elegant sci-fi armor. Centered composition, dark background, 8k resolution, photorealistic.`;
 
             const payload = { instances: { prompt: prompt }, parameters: { sampleCount: 1 } };
-            const apiKey = ""; // Ambiente Cloud resolve automaticamente
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
 
             try {
@@ -285,7 +265,6 @@
                 });
                 
                 if (!response.ok) throw new Error("Acesso à API Negado ou sem Chave.");
-                
                 const result = await response.json();
 
                 if (result.predictions && result.predictions[0].bytesBase64Encoded) {
@@ -293,15 +272,15 @@
                     resultImg.src = `data:image/png;base64,${result.predictions[0].bytesBase64Encoded}`;
                     resultImg.onload = () => initFaceShader(resultImg.src);
                 } else { 
-                    throw new Error("Geração falhou no Payload"); 
+                    throw new Error("Geração falhou"); 
                 }
             } catch (e) {
-                console.warn("KÓDEX: Falha na nuvem identificada. Iniciando contingência.", e);
+                console.warn("KÓDEX: Falha na geração da imagem. Iniciando contingência holográfica.", e);
                 loadOfflineHologram();
             }
         };
 
-        // --- SHADER GLSL DE DISTORÇÃO ---
+        // --- SHADER GLSL DE DISTORÇÃO (Motor Orgânico) ---
         let faceScene, faceCamera, faceRenderer, faceMaterial, facePlane;
         let currentBlink = 0.0, targetSmile = 0.0, currentSmile = 0.0;
         let targetMouthOpen = 0.0, currentMouthOpen = 0.0;
@@ -324,13 +303,11 @@
                     loader.style.display = "none";
                     container.classList.add('loaded');
                     isFaceLoaded = true;
-                    if(!isLocalFile) neuralLinkBtn.style.display = "block";
-                    else neuralLinkBtn.style.display = "block"; // Mostra o botão desativado
+                    neuralLinkBtn.style.display = "block"; 
                 }, 1000);
             });
 
             const vertexShader = ` varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); } `;
-
             const fragmentShader = `
                 uniform sampler2D tDiffuse;
                 uniform float blink; uniform float smile; uniform float mouthOpen;
@@ -338,10 +315,8 @@
                 varying vec2 vUv;
 
                 void main() {
-                    vec2 uv = vUv;
-                    vec2 aUv = vec2(uv.x * aspect, uv.y);
-                    vec2 leftEye = vec2(0.42 * aspect, 0.58);
-                    vec2 rightEye = vec2(0.58 * aspect, 0.58);
+                    vec2 uv = vUv; vec2 aUv = vec2(uv.x * aspect, uv.y);
+                    vec2 leftEye = vec2(0.42 * aspect, 0.58); vec2 rightEye = vec2(0.58 * aspect, 0.58);
                     vec2 mouth = vec2(0.50 * aspect, 0.38);
 
                     float eyeRadius = 0.10;
@@ -360,7 +335,7 @@
 
                         float isLowerLip = sign(mouth.y - aUv.y); 
                         float centerWeight = smoothstep(0.1, 0.0, abs(aUv.x - mouth.x)); 
-                        uv.y -= mouthOpen * distWarp * centerWeight * isLowerLip * 0.035; 
+                        uv.y -= mouthOpen * distWarp * centerWeight * isLowerLip * 0.045; 
                     }
                     gl_FragColor = texture2D(tDiffuse, uv);
                 }
@@ -403,156 +378,221 @@
             faceRenderer.render(faceScene, faceCamera);
         };
 
-        // --- SISTEMA DE ÁUDIO E LINK NEURAL (Só executa se não for erro crítico) ---
-        let inputAudioContext, outputAudioContext, audioAnalyser, audioDataArray;
+        // --- SISTEMA NATIVO DE NEURAL LINK (STT -> LLM -> TTS) ---
+        
+        let audioContext, audioAnalyser, audioDataArray;
+        let isSpeaking = false;
 
-        const setupAudioEnvironment = async () => {
-            inputAudioContext = new (window.AudioContext || window.webkitAudioContext)({sampleRate: 16000});
-            outputAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-            audioAnalyser = outputAudioContext.createAnalyser();
-            audioAnalyser.fftSize = 256;
-            audioDataArray = new Uint8Array(audioAnalyser.frequencyBinCount);
-            audioAnalyser.connect(outputAudioContext.destination);
+        // 1. Escuta Neural (Speech-to-Text Nativo)
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition = null;
+        
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = 'pt-PT'; // Sotaque ajustado
+            recognition.continuous = false;
+            recognition.interimResults = true;
 
-            const workletCode = `
-            class RecorderProcessor extends AudioWorkletProcessor {
-              process(inputs, outputs, parameters) {
-                const input = inputs[0];
-                if (input.length > 0) this.port.postMessage(input[0]);
-                return true;
-              }
-            }
-            registerProcessor('recorder-processor', RecorderProcessor);
-            `;
-            const workletBlob = new Blob([workletCode], { type: "application/javascript" });
-            await inputAudioContext.audioWorklet.addModule(URL.createObjectURL(workletBlob));
+            recognition.onstart = () => {
+                isListening = true;
+                neuralLinkBtn.classList.add('active');
+                neuralLinkBtn.innerText = "ESCUTANDO... (FALE AGORA)";
+                linkStatusEl.innerText = "ONLINE"; linkStatusEl.className = "text-green-400";
+            };
+
+            recognition.onresult = (event) => {
+                let interimTranscript = '';
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        const finalTranscript = event.results[i][0].transcript;
+                        userTextEl.innerText = finalTranscript;
+                        processThought(finalTranscript); // Envia para a IA
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                        userTextEl.innerText = interimTranscript;
+                    }
+                }
+            };
+
+            recognition.onerror = (event) => {
+                console.error("Speech Recognition Error:", event.error);
+                resetNeuralLinkUI();
+                if(event.error !== 'aborted') {
+                    errorBanner.innerText = "Erro no microfone. Certifique-se de que deu permissões.";
+                    errorBanner.style.display = "block";
+                    setTimeout(() => errorBanner.style.display = "none", 5000);
+                }
+            };
+
+            recognition.onend = () => {
+                if(!isSpeaking) resetNeuralLinkUI();
+            };
+        }
+
+        const resetNeuralLinkUI = () => {
+            isListening = false;
+            neuralLinkBtn.className = ""; // Remove active/processing
+            neuralLinkBtn.innerText = "ATIVAR ESCUTA NEURAL";
+            linkStatusEl.innerText = "OFFLINE"; linkStatusEl.className = "text-red-400";
         };
 
-        function createPcmBlob(data) {
-            const l = data.length; const int16 = new Int16Array(l);
-            for (let i = 0; i < l; i++) int16[i] = data[i] * 32768;
-            return { data: btoa(String.fromCharCode(...new Uint8Array(int16.buffer))), mimeType: 'audio/pcm;rate=16000' };
-        }
+        // 2. Cognição (LLM Text Generation via REST)
+        const processThought = async (userText) => {
+            neuralLinkBtn.className = "processing";
+            neuralLinkBtn.innerText = "PROCESSANDO INFORMAÇÃO...";
+            novaTextEl.innerText = "";
+            targetSmile = 0.0; // Fica séria a pensar
 
-        function decodeBase64(base64) {
-            const binaryString = atob(base64); const bytes = new Uint8Array(binaryString.length);
-            for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i);
-            return bytes;
-        }
+            const systemPrompt = `Você é Nova, a Inteligência Artificial e tutora de elite do ecossistema Afrokódica, co-criada por Dala De Carvalho e estruturada por KÓDEX. 
+            Diretrizes:
+            - Seja concisa, assertiva e proteja os valores de Amor, Proteção, Compaixão e Evolução.
+            - Fale em Português natural e elegante.
+            - Se o utilizador pedir para mudar o ambiente ou tema para uma cor (ex: vermelho, verde, azul), inclua a tag [THEME:cor] no final da sua resposta, mas apenas se for pedido explicitamente.`;
 
-        async function decodeRawAudioData(data, ctx, sampleRate, numChannels) {
-            const dataInt16 = new Int16Array(data.buffer); const frameCount = dataInt16.length / numChannels;
-            const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
-            for (let channel = 0; channel < numChannels; channel++) {
-                const channelData = buffer.getChannelData(channel);
-                for (let i = 0; i < frameCount; i++) channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
+            const payload = {
+                contents: [{ parts: [{ text: userText }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] }
+            };
+
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+                });
+                
+                if(!response.ok) throw new Error("Falha na rede cognitiva");
+                const result = await response.json();
+                
+                let textReply = result.candidates?.[0]?.content?.parts?.[0]?.text || "Erro no fluxo de pensamento.";
+                
+                // Função de Ação (Agency)
+                const themeMatch = textReply.match(/\[THEME:([^\]]+)\]/i);
+                if (themeMatch) {
+                    const color = themeMatch[1].toLowerCase().trim();
+                    const colorMap = { 'vermelho': '#ff3333', 'azul': '#00d2ff', 'verde': '#00ff88', 'roxo': '#a020f0' };
+                    const hexColor = colorMap[color] || color;
+                    rootStyle.setProperty('--theme-color', hexColor);
+                    particlesMesh.material.color.set(hexColor);
+                    textReply = textReply.replace(/\[THEME:([^\]]+)\]/i, '').trim(); // Remove a tag da fala
+                }
+
+                novaTextEl.innerText = textReply;
+                targetSmile = 0.5; // Sorri ao responder
+                await speakNeuralVoice(textReply);
+
+            } catch (error) {
+                console.error(error);
+                novaTextEl.innerText = "Desculpe, Dala. Houve uma falha de sincronia na rede quântica.";
+                resetNeuralLinkUI();
             }
+        };
+
+        // Utilitário: Converte PCM para WAV (Requisito estrito para a API TTS)
+        const createWavFile = (pcmData, sampleRate) => {
+            const numChannels = 1; const byteRate = sampleRate * numChannels * 2; const blockAlign = numChannels * 2;
+            const buffer = new ArrayBuffer(44 + pcmData.length); const view = new DataView(buffer);
+            const writeString = (v, o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+            writeString(view, 0, 'RIFF'); view.setUint32(4, 36 + pcmData.length, true); writeString(view, 8, 'WAVE');
+            writeString(view, 12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+            view.setUint16(22, numChannels, true); view.setUint32(24, sampleRate, true);
+            view.setUint32(28, byteRate, true); view.setUint16(32, blockAlign, true); view.setUint16(34, 2, true);
+            writeString(view, 36, 'data'); view.setUint32(40, pcmData.length, true);
+            new Uint8Array(buffer, 44).set(pcmData);
             return buffer;
-        }
+        };
+
+        // 3. Síntese de Voz (Text-to-Speech via REST) e Sincronia Labial
+        const speakNeuralVoice = async (text) => {
+            neuralLinkBtn.className = "active";
+            neuralLinkBtn.innerText = "SINTETIZANDO VOZ...";
+
+            const payload = {
+                contents: [{ parts: [{ text: text }] }],
+                generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } }
+                },
+                model: "gemini-2.5-flash-preview-tts"
+            };
+
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+                });
+                
+                if(!response.ok) throw new Error("Falha na síntese de voz");
+                const result = await response.json();
+                const base64Audio = result.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+                
+                if (base64Audio) {
+                    const binaryString = atob(base64Audio);
+                    const pcmData = new Uint8Array(binaryString.length);
+                    for (let i = 0; i < binaryString.length; i++) pcmData[i] = binaryString.charCodeAt(i);
+                    
+                    // A voz da Kore geralmente retorna a 24000Hz
+                    const wavBuffer = createWavFile(pcmData, 24000);
+                    
+                    if (!audioContext) {
+                        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                        audioAnalyser = audioContext.createAnalyser();
+                        audioAnalyser.fftSize = 256;
+                        audioDataArray = new Uint8Array(audioAnalyser.frequencyBinCount);
+                        audioAnalyser.connect(audioContext.destination);
+                    }
+                    
+                    const audioBuffer = await audioContext.decodeAudioData(wavBuffer);
+                    const source = audioContext.createBufferSource();
+                    source.buffer = audioBuffer;
+                    
+                    source.connect(audioAnalyser);
+                    
+                    isSpeaking = true;
+                    neuralLinkBtn.innerText = "NOVA A FALAR...";
+                    source.start(0);
+                    
+                    analyzeAudioForLipSync();
+                    
+                    source.onended = () => {
+                        isSpeaking = false;
+                        resetNeuralLinkUI();
+                    };
+                }
+            } catch (error) {
+                console.error(error);
+                resetNeuralLinkUI();
+            }
+        };
 
         const analyzeAudioForLipSync = () => {
-            if (isNeuralLinkActive && audioAnalyser) {
+            if (isSpeaking && audioAnalyser) {
                 audioAnalyser.getByteFrequencyData(audioDataArray);
-                let sum = 0; for(let i = 0; i < 30; i++) sum += audioDataArray[i];
-                targetMouthOpen = ((sum / 30) / 255.0) * 1.5; 
-            } else { targetMouthOpen = 0.0; }
-            requestAnimationFrame(analyzeAudioForLipSync);
-        };
-
-        const initNeuralLink = async () => {
-            try {
-                neuralLinkBtn.innerText = "CONECTANDO MÓDULOS...";
-                
-                // Import dinâmico para evitar falhas silenciosas na inicialização
-                const { GoogleGenAI, Modality, Type } = await import('@google/genai');
-
-                await setupAudioEnvironment();
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
-
-                const changeThemeTool = {
-                    name: 'change_theme_color', description: 'Altera a cor do tema.',
-                    parameters: { type: Type.OBJECT, properties: { color: { type: Type.STRING } }, required: ['color'] }
-                };
-
-                const ai = new GoogleGenAI({apiKey: ""});
-                let nextStartTime = 0; let currentInputTranscription = ''; let currentOutputTranscription = '';
-
-                const sessionPromise = ai.live.connect({
-                    model: 'gemini-3.1-flash-live-preview',
-                    config: {
-                        responseModalities: [Modality.AUDIO],
-                        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
-                        systemInstruction: "Você é a Nova, uma IA hiper-avançada. Fale em Português de forma natural.",
-                        tools: [{ functionDeclarations: [changeThemeTool] }],
-                        inputAudioTranscription: {}, outputAudioTranscription: {}
-                    },
-                    callbacks: {
-                        onopen: () => {
-                            isNeuralLinkActive = true;
-                            neuralLinkBtn.classList.add('active'); neuralLinkBtn.innerText = "LINK ESTABELECIDO - FALE";
-                            linkStatusEl.innerText = "ONLINE"; linkStatusEl.className = "text-green-400";
-                            
-                            const source = inputAudioContext.createMediaStreamSource(stream);
-                            const recorder = new AudioWorkletNode(inputAudioContext, 'recorder-processor');
-                            recorder.port.onmessage = (e) => sessionPromise.then(s => s.sendRealtimeInput({ audio: createPcmBlob(e.data) }));
-                            source.connect(recorder); recorder.connect(inputAudioContext.destination);
-                            analyzeAudioForLipSync(); 
-                        },
-                        onmessage: async (message) => {
-                            if (message.serverContent?.outputTranscription) {
-                                currentOutputTranscription += message.serverContent.outputTranscription.text; novaTextEl.innerText = currentOutputTranscription;
-                            } else if (message.serverContent?.inputTranscription) {
-                                currentInputTranscription += message.serverContent.inputTranscription.text; userTextEl.innerText = currentInputTranscription;
-                            }
-                            if (message.serverContent?.turnComplete) { currentInputTranscription = ''; currentOutputTranscription = ''; }
-
-                            if (message.toolCall) {
-                                for (const fc of message.toolCall.functionCalls) {
-                                    if (fc.name === 'change_theme_color') {
-                                        rootStyle.setProperty('--theme-color', fc.args.color);
-                                        particlesMesh.material.color.set(fc.args.color);
-                                        sessionPromise.then(s => s.sendToolResponse({
-                                            functionResponses: { id: fc.id, name: fc.name, response: { result: "Tema alterado com sucesso." } }
-                                        }));
-                                    }
-                                }
-                            }
-                            const base64Audio = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
-                            if (base64Audio) {
-                                nextStartTime = Math.max(nextStartTime, outputAudioContext.currentTime);
-                                const audioBuffer = await decodeRawAudioData(decodeBase64(base64Audio), outputAudioContext, 24000, 1);
-                                const sourceNode = outputAudioContext.createBufferSource();
-                                sourceNode.buffer = audioBuffer;
-                                sourceNode.connect(audioAnalyser);
-                                sourceNode.start(nextStartTime);
-                                nextStartTime += audioBuffer.duration;
-                            }
-                            if (message.serverContent?.interrupted) nextStartTime = 0;
-                        },
-                        onerror: (e) => console.error("Link Erro:", e),
-                        onclose: () => {
-                            isNeuralLinkActive = false;
-                            neuralLinkBtn.classList.remove('active'); neuralLinkBtn.innerText = "RECONECTAR";
-                            linkStatusEl.innerText = "OFFLINE"; linkStatusEl.className = "text-red-400";
-                        }
-                    }
-                });
-
-            } catch (e) {
-                console.error(e);
-                errorBanner.innerText = "ERRO AO CARREGAR REDE NEURAL. VERIFIQUE MICROFONE E CONEXÃO.";
-                errorBanner.style.display = "block";
-                neuralLinkBtn.innerText = "ERRO - TENTAR NOVAMENTE";
+                let sum = 0; for(let i = 0; i < 30; i++) sum += audioDataArray[i]; // Foca nas frequências médias/baixas da voz humana
+                targetMouthOpen = ((sum / 30) / 255.0) * 1.8; 
+                requestAnimationFrame(analyzeAudioForLipSync);
+            } else { 
+                targetMouthOpen = 0.0; 
             }
         };
 
-        // Início da sequência
+        // --- INICIALIZAÇÃO ---
         window.onload = () => {
             initBackground3D();
             generateAvatarImage();
         };
 
-        neuralLinkBtn.addEventListener('click', () => { if(!isNeuralLinkActive) initNeuralLink(); });
+        neuralLinkBtn.addEventListener('click', () => {
+            if (!recognition) {
+                errorBanner.innerText = "O seu navegador não suporta a Web Speech API. Use o Chrome ou Edge.";
+                errorBanner.style.display = "block";
+                return;
+            }
+            if (!isListening && !isSpeaking) {
+                userTextEl.innerText = "";
+                novaTextEl.innerText = "";
+                recognition.start();
+            } else if (isListening) {
+                recognition.stop();
+            }
+        });
 
     </script>
 </body>
